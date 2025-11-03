@@ -26,7 +26,7 @@ app.use(passport.initialize());
 app.use(passport.session());
 
 // Database setup
-const db = new sqlite3.Database(':memory:'); // In production, use a file-based DB
+const db = new sqlite3.Database('./video-journal.db'); // File-based database for persistence
 
 // Create tables
 db.serialize(() => {
@@ -135,6 +135,7 @@ app.get('/api/videos', async (req, res) => {
     // Check if user has videos in database first
     db.all('SELECT * FROM videos WHERE user_id = ? ORDER BY created_at', [req.user.id], async (err, dbVideos) => {
       if (err) {
+        console.error('Database error:', err);
         return res.status(500).json({ error: 'Database error' });
       }
 
@@ -145,7 +146,7 @@ app.get('/api/videos', async (req, res) => {
 
       // No videos in database, try to fetch from YouTube
       // Get user's configured playlist or use default
-      const userPlaylistId = req.user.playlist_id || 'PLrAXtmRdnEQy5KQZJWJ5q5T7XWJ7pGbQ'; // Default algebra playlist
+      const userPlaylistId = req.user.playlist_id || 'PLWrgSwYKWZUFBKE1TgZbjbAgCxy75YWha'; // Default piano tutorial playlist
 
       try {
         const playlistVideos = await youtubeService.getPlaylistVideos(userPlaylistId);
@@ -168,14 +169,26 @@ app.get('/api/videos', async (req, res) => {
         });
 
       } catch (youtubeError) {
-        console.error('YouTube API error:', youtubeError);
+        console.error('YouTube API error:', youtubeError.message);
         // Return sample videos as fallback
         const sampleVideos = [
           {
             id: 1,
-            title: "Sample Video 1",
+            title: "Aura Lee - Easy Piano Tutorial",
             youtube_id: "dQw4w9WgXcQ",
-            description: "Sample video description"
+            description: "A beautiful piano tutorial for beginners"
+          },
+          {
+            id: 2,
+            title: "Ode to Joy - Easy Piano Tutorial",
+            youtube_id: "yN2YANGbwHE",
+            description: "Learn Beethoven's famous melody on piano"
+          },
+          {
+            id: 3,
+            title: "Greensleeves - Easy Piano Tutorial",
+            youtube_id: "UMnTdrwf2FA",
+            description: "Classic English folk song arranged for piano"
           }
         ];
         res.json(sampleVideos);
