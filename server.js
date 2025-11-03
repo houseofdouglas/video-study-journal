@@ -38,19 +38,30 @@ db.serialize(() => {
     name TEXT,
     access_token TEXT,
     refresh_token TEXT,
-    playlist_id TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  db.run(`CREATE TABLE IF NOT EXISTS playlists (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    youtube_playlist_id TEXT NOT NULL,
+    is_default BOOLEAN DEFAULT 0,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users (id),
+    UNIQUE(user_id, youtube_playlist_id)
   )`);
 
   db.run(`CREATE TABLE IF NOT EXISTS videos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
+    playlist_id INTEGER NOT NULL,
     youtube_id TEXT NOT NULL,
     title TEXT NOT NULL,
     description TEXT,
-    playlist_id TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users (id)
+    FOREIGN KEY (user_id) REFERENCES users (id),
+    FOREIGN KEY (playlist_id) REFERENCES playlists (id)
   )`);
 
   db.run(`CREATE TABLE IF NOT EXISTS notes (
@@ -125,74 +136,82 @@ app.get('/logout', (req, res) => {
 });
 
 // API Routes
-// Get user videos from YouTube playlist
+// Get videos for user's active playlist
 app.get('/api/videos', async (req, res) => {
   if (!req.user) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
   try {
-    // Check if user has videos in database first
-    db.all('SELECT * FROM videos WHERE user_id = ? ORDER BY created_at', [req.user.id], async (err, dbVideos) => {
+    // Get user's active (default) playlist
+    db.get('SELECT * FROM playlists WHERE user_id = ? AND is_default = 1', [req.user.id], async (err, activePlaylist) => {
       if (err) {
-        console.error('Database error:', err);
         return res.status(500).json({ error: 'Database error' });
       }
 
-      if (dbVideos.length > 0) {
-        // Return videos from database
-        return res.json(dbVideos);
+      // If no active playlist, return empty array
+      if (!activePlaylist) {
+        return res.json([]);
       }
 
-      // No videos in database, try to fetch from YouTube
-      // Get user's configured playlist or use default
-      const userPlaylistId = req.user.playlist_id || 'PLWrgSwYKWZUFBKE1TgZbjbAgCxy75YWha'; // Default piano tutorial playlist
+      // Check if user has videos for this playlist in database
+      db.all('SELECT * FROM videos WHERE playlist_id = ? ORDER BY created_at', [activePlaylist.id], async (err, dbVideos) => {
+        if (err) {
+          return res.status(500).json({ error: 'Database error' });
+        }
 
-      try {
-        const playlistVideos = await youtubeService.getPlaylistVideos(userPlaylistId);
+        if (dbVideos.length > 0) {
+          // Return videos from database
+          return res.json(dbVideos);
+        }
 
-        // Store videos in database
-        const stmt = db.prepare('INSERT INTO videos (user_id, youtube_id, title, description, playlist_id) VALUES (?, ?, ?, ?, ?)');
+        // No videos in database, try to fetch from YouTube
+        try {
+          const playlistVideos = await youtubeService.getPlaylistVideos(activePlaylist.youtube_playlist_id);
 
-        playlistVideos.forEach(video => {
-          stmt.run(req.user.id, video.youtube_id, video.title, video.description, video.playlist_id);
-        });
+          // Store videos in database
+          const stmt = db.prepare('INSERT INTO videos (user_id, playlist_id, youtube_id, title, description) VALUES (?, ?, ?, ?, ?)');
 
-        stmt.finalize();
+          playlistVideos.forEach(video => {
+            stmt.run(req.user.id, activePlaylist.id, video.youtube_id, video.title, video.description);
+          });
 
-        // Return the videos
-        db.all('SELECT * FROM videos WHERE user_id = ? ORDER BY created_at', [req.user.id], (err, videos) => {
-          if (err) {
-            return res.status(500).json({ error: 'Database error' });
-          }
-          res.json(videos);
-        });
+          stmt.finalize();
 
-      } catch (youtubeError) {
-        console.error('YouTube API error:', youtubeError.message);
-        // Return sample videos as fallback
-        const sampleVideos = [
-          {
-            id: 1,
-            title: "Aura Lee - Easy Piano Tutorial",
-            youtube_id: "dQw4w9WgXcQ",
-            description: "A beautiful piano tutorial for beginners"
-          },
-          {
-            id: 2,
-            title: "Ode to Joy - Easy Piano Tutorial",
-            youtube_id: "yN2YANGbwHE",
-            description: "Learn Beethoven's famous melody on piano"
-          },
-          {
-            id: 3,
-            title: "Greensleeves - Easy Piano Tutorial",
-            youtube_id: "UMnTdrwf2FA",
-            description: "Classic English folk song arranged for piano"
-          }
-        ];
-        res.json(sampleVideos);
-      }
+          // Return the videos
+          db.all('SELECT * FROM videos WHERE playlist_id = ? ORDER BY created_at', [activePlaylist.id], (err, videos) => {
+            if (err) {
+              return res.status(500).json({ error: 'Database error' });
+            }
+            res.json(videos);
+          });
+
+        } catch (youtubeError) {
+          console.error('YouTube API error:', youtubeError.message);
+          // Return sample videos as fallback
+          const sampleVideos = [
+            {
+              id: 1,
+              title: "Aura Lee - Easy Piano Tutorial",
+              youtube_id: "dQw4w9WgXcQ",
+              description: "A beautiful piano tutorial for beginners"
+            },
+            {
+              id: 2,
+              title: "Ode to Joy - Easy Piano Tutorial",
+              youtube_id: "yN2YANGbwHE",
+              description: "Learn Beethoven's famous melody on piano"
+            },
+            {
+              id: 3,
+              title: "Greensleeves - Easy Piano Tutorial",
+              youtube_id: "UMnTdrwf2FA",
+              description: "Classic English folk song arranged for piano"
+            }
+          ];
+          res.json(sampleVideos);
+        }
+      });
     });
 
   } catch (error) {
@@ -206,13 +225,24 @@ app.get('/api/notes/:videoId', (req, res) => {
   if (!req.user) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
-  
+
   const videoId = req.params.videoId;
-  db.all('SELECT * FROM notes WHERE video_id = ? ORDER BY created_at DESC', [videoId], (err, notes) => {
+  // Ensure the video belongs to the user
+  db.get('SELECT id FROM videos WHERE id = ? AND user_id = ?', [videoId, req.user.id], (err, video) => {
     if (err) {
       return res.status(500).json({ error: 'Database error' });
     }
-    res.json(notes);
+
+    if (!video) {
+      return res.status(404).json({ error: 'Video not found' });
+    }
+
+    db.all('SELECT * FROM notes WHERE video_id = ? ORDER BY created_at DESC', [videoId], (err, notes) => {
+      if (err) {
+        return res.status(500).json({ error: 'Database error' });
+      }
+      res.json(notes);
+    });
   });
 });
 
@@ -221,20 +251,31 @@ app.post('/api/notes', (req, res) => {
   if (!req.user) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
-  
+
   const { videoId, content } = req.body;
-  
+
   if (!videoId || !content) {
     return res.status(400).json({ error: 'Video ID and content required' });
   }
-  
-  db.run('INSERT INTO notes (user_id, video_id, content) VALUES (?, ?, ?)', 
-         [req.user.id, videoId, content], 
-         function(err) {
+
+  // Ensure the video belongs to the user
+  db.get('SELECT id FROM videos WHERE id = ? AND user_id = ?', [videoId, req.user.id], (err, video) => {
     if (err) {
       return res.status(500).json({ error: 'Database error' });
     }
-    res.json({ id: this.lastID, content, created_at: new Date() });
+
+    if (!video) {
+      return res.status(404).json({ error: 'Video not found' });
+    }
+
+    db.run('INSERT INTO notes (user_id, video_id, content) VALUES (?, ?, ?)',
+           [req.user.id, videoId, content],
+           function(err) {
+      if (err) {
+        return res.status(500).json({ error: 'Database error' });
+      }
+      res.json({ id: this.lastID, content, created_at: new Date() });
+    });
   });
 });
 
@@ -246,45 +287,127 @@ app.get('/api/user', (req, res) => {
   res.json(req.user);
 });
 
-// Get user settings
-app.get('/api/settings', (req, res) => {
+// Get user's playlists
+app.get('/api/playlists', (req, res) => {
   if (!req.user) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
-  db.get('SELECT playlist_id FROM users WHERE id = ?', [req.user.id], (err, row) => {
+  db.all('SELECT * FROM playlists WHERE user_id = ? ORDER BY created_at DESC', [req.user.id], (err, playlists) => {
     if (err) {
       return res.status(500).json({ error: 'Database error' });
     }
-    res.json({ playlist_id: row ? row.playlist_id : null });
+    res.json(playlists);
   });
 });
 
-// Update user settings
-app.post('/api/settings', (req, res) => {
+// Add a new playlist
+app.post('/api/playlists', (req, res) => {
   if (!req.user) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
-  const { playlist_id } = req.body;
+  const { name, youtube_playlist_id } = req.body;
 
-  if (!playlist_id) {
-    return res.status(400).json({ error: 'Playlist ID is required' });
+  if (!name || !youtube_playlist_id) {
+    return res.status(400).json({ error: 'Name and YouTube playlist ID are required' });
   }
 
-  db.run('UPDATE users SET playlist_id = ? WHERE id = ?', [playlist_id, req.user.id], function(err) {
+  // Check if playlist already exists for this user
+  db.get('SELECT id FROM playlists WHERE user_id = ? AND youtube_playlist_id = ?', [req.user.id, youtube_playlist_id], (err, existing) => {
     if (err) {
       return res.status(500).json({ error: 'Database error' });
     }
 
-    // Clear existing videos for this user so they can be refetched with new playlist
-    db.run('DELETE FROM videos WHERE user_id = ?', [req.user.id], (err) => {
-      if (err) {
-        console.error('Error clearing videos:', err);
-      }
-    });
+    if (existing) {
+      return res.status(400).json({ error: 'Playlist already exists' });
+    }
 
-    res.json({ success: true, playlist_id });
+    // Check if this is the first playlist for the user (make it default)
+    db.get('SELECT COUNT(*) as count FROM playlists WHERE user_id = ?', [req.user.id], (err, result) => {
+      if (err) {
+        return res.status(500).json({ error: 'Database error' });
+      }
+
+      const isDefault = result.count === 0;
+
+      db.run('INSERT INTO playlists (user_id, name, youtube_playlist_id, is_default) VALUES (?, ?, ?, ?)',
+             [req.user.id, name, youtube_playlist_id, isDefault ? 1 : 0], function(err) {
+        if (err) {
+          return res.status(500).json({ error: 'Database error' });
+        }
+        res.json({ id: this.lastID, name, youtube_playlist_id, is_default: isDefault });
+      });
+    });
+  });
+});
+
+// Set active playlist
+app.post('/api/playlists/:id/activate', (req, res) => {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  const playlistId = req.params.id;
+
+  // First, set all playlists to non-default
+  db.run('UPDATE playlists SET is_default = 0 WHERE user_id = ?', [req.user.id], (err) => {
+    if (err) {
+      return res.status(500).json({ error: 'Database error' });
+    }
+
+    // Then set the selected playlist as default
+    db.run('UPDATE playlists SET is_default = 1 WHERE id = ? AND user_id = ?', [playlistId, req.user.id], function(err) {
+      if (err) {
+        return res.status(500).json({ error: 'Database error' });
+      }
+
+      if (this.changes === 0) {
+        return res.status(404).json({ error: 'Playlist not found' });
+      }
+
+      res.json({ success: true });
+    });
+  });
+});
+
+// Delete a playlist
+app.delete('/api/playlists/:id', (req, res) => {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  const playlistId = req.params.id;
+
+  // Check if this is the default playlist
+  db.get('SELECT is_default FROM playlists WHERE id = ? AND user_id = ?', [playlistId, req.user.id], (err, playlist) => {
+    if (err) {
+      return res.status(500).json({ error: 'Database error' });
+    }
+
+    if (!playlist) {
+      return res.status(404).json({ error: 'Playlist not found' });
+    }
+
+    // Delete the playlist and its videos
+    db.run('DELETE FROM videos WHERE playlist_id = ?', [playlistId], (err) => {
+      if (err) {
+        return res.status(500).json({ error: 'Database error' });
+      }
+
+      db.run('DELETE FROM playlists WHERE id = ? AND user_id = ?', [playlistId, req.user.id], function(err) {
+        if (err) {
+          return res.status(500).json({ error: 'Database error' });
+        }
+
+        // If this was the default playlist, make another one default
+        if (playlist.is_default) {
+          db.run('UPDATE playlists SET is_default = 1 WHERE user_id = ? LIMIT 1', [req.user.id]);
+        }
+
+        res.json({ success: true });
+      });
+    });
   });
 });
 

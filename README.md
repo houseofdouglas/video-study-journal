@@ -6,9 +6,10 @@ A web application for video journaling with social login, SQLite database storag
 
 - Social login with Google
 - SQLite database for persistent storage
-- YouTube playlist integration (configurable per user)
+- YouTube playlist integration with multi-playlist support
 - Video note-taking and organization
-- User settings for playlist configuration
+- User settings for managing multiple playlists
+- Playlist switching and organization
 - Responsive design
 
 ## Prerequisites
@@ -75,15 +76,28 @@ npm run dev
 
 Open your browser and go to `http://localhost:3000`
 
-### 6. Configure Your YouTube Playlist
+### 6. Manage Your Playlists
 
-After logging in:
+After logging in, you can manage multiple YouTube playlists:
+
+**Adding Playlists:**
 1. Click the "⚙️ Settings" button in the header
-2. Enter your YouTube playlist ID in the settings modal
-3. Click "Save & Reload" to load videos from your playlist
+2. In the "Add New Playlist" section, enter:
+   - **Playlist Name**: A friendly name for your playlist
+   - **YouTube Playlist ID**: The ID from your YouTube playlist URL
+3. Click "Add Playlist"
 
-**Finding your playlist ID:**
-- Go to your YouTube playlist
+**Switching Between Playlists:**
+- Use the "Playlist" dropdown in the header to switch between your playlists
+- The active playlist will load its videos in the left panel
+
+**Managing Playlists:**
+- In Settings, view all your playlists
+- The active playlist is marked with "(Active)"
+- Click the trash icon to delete a playlist (this will also delete associated notes)
+
+**Finding Playlist IDs:**
+- Go to your YouTube playlist in a browser
 - Copy the playlist ID from the URL: `youtube.com/playlist?list=PLAYLIST_ID`
 - Example: `PLrAXtmRdnEQy5KQZJWJ5q5T7XWJ7pGbQ`
 
