@@ -4,11 +4,15 @@ const path = require('path');
 const session = require('express-session');
 const passport = require('passport');
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
-const GitHubStrategy = require('passport-github2').Strategy;
 const { DateTime } = require('luxon');
+const YouTubeService = require('./youtube-service');
+require('dotenv').config();
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Initialize YouTube service
+const youtubeService = new YouTubeService(process.env.YOUTUBE_API_KEY);
 
 // Middleware
 app.use(express.json());
@@ -32,9 +36,11 @@ db.serialize(() => {
     provider_id TEXT UNIQUE NOT NULL,
     email TEXT,
     name TEXT,
+    access_token TEXT,
+    refresh_token TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )`);
-  
+
   db.run(`CREATE TABLE IF NOT EXISTS videos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
@@ -45,7 +51,7 @@ db.serialize(() => {
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users (id)
   )`);
-  
+
   db.run(`CREATE TABLE IF NOT EXISTS notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
@@ -66,43 +72,25 @@ passport.use(new GoogleStrategy({
   // Check if user exists
   db.get('SELECT * FROM users WHERE provider_id = ?', [profile.id], (err, user) => {
     if (err) return done(err);
-    
+
     if (user) {
+      // Update tokens
+      db.run('UPDATE users SET access_token = ?, refresh_token = ? WHERE id = ?',
+             [accessToken, refreshToken, user.id]);
       return done(null, user);
     } else {
       // Create new user
-      db.run('INSERT INTO users (provider, provider_id, email, name) VALUES (?, ?, ?, ?)', 
-             ['google', profile.id, profile.emails[0].value, profile.displayName], 
+      db.run('INSERT INTO users (provider, provider_id, email, name, access_token, refresh_token) VALUES (?, ?, ?, ?, ?, ?)',
+             ['google', profile.id, profile.emails[0].value, profile.displayName, accessToken, refreshToken],
              function(err) {
         if (err) return done(err);
-        return done(null, {id: this.lastID, provider: 'google', provider_id: profile.id, email: profile.emails[0].value, name: profile.displayName});
+        return done(null, {id: this.lastID, provider: 'google', provider_id: profile.id, email: profile.emails[0].value, name: profile.displayName, access_token: accessToken, refresh_token: refreshToken});
       });
     }
   });
 }));
 
-passport.use(new GitHubStrategy({
-  clientID: process.env.GITHUB_CLIENT_ID,
-  clientSecret: process.env.GITHUB_CLIENT_SECRET,
-  callbackURL: "/auth/github/callback"
-}, async (accessToken, refreshToken, profile, done) => {
-  // Check if user exists
-  db.get('SELECT * FROM users WHERE provider_id = ?', [profile.id], (err, user) => {
-    if (err) return done(err);
-    
-    if (user) {
-      return done(null, user);
-    } else {
-      // Create new user
-      db.run('INSERT INTO users (provider, provider_id, email, name) VALUES (?, ?, ?, ?)', 
-             ['github', profile.id, profile.emails ? profile.emails[0].value : null, profile.displayName], 
-             function(err) {
-        if (err) return done(err);
-        return done(null, {id: this.lastID, provider: 'github', provider_id: profile.id, email: profile.emails ? profile.emails[0].value : null, name: profile.displayName});
-      });
-    }
-  });
-}));
+
 
 passport.serializeUser((user, done) => {
   done(null, user.id);
@@ -128,13 +116,7 @@ app.get('/auth/google/callback',
     res.redirect('/');
   });
 
-app.get('/auth/github', passport.authenticate('github', { scope: ['user:email'] }));
 
-app.get('/auth/github/callback', 
-  passport.authenticate('github', { failureRedirect: '/' }),
-  (req, res) => {
-    res.redirect('/');
-  });
 
 app.get('/logout', (req, res) => {
   req.logout();
@@ -143,28 +125,66 @@ app.get('/logout', (req, res) => {
 
 // API Routes
 // Get user videos from YouTube playlist
-app.get('/api/videos', (req, res) => {
+app.get('/api/videos', async (req, res) => {
   if (!req.user) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
-  
-  // For now, return sample videos - real implementation would fetch from YouTube
-  const videos = [
-    {
-      id: 1,
-      title: "Chapter 1: Introduction to Algebra",
-      youtube_id: "dQw4w9WgXcQ",
-      description: "An introduction to the basics of algebra, covering variables, expressions and simple equations."
-    },
-    {
-      id: 2,
-      title: "Chapter 2: Linear Equations",
-      youtube_id: "yN2YANGbwHE",
-      description: "Learn how to solve and graph linear equations in one and two variables."
-    }
-  ];
-  
-  res.json(videos);
+
+  try {
+    // Check if user has videos in database first
+    db.all('SELECT * FROM videos WHERE user_id = ? ORDER BY created_at', [req.user.id], async (err, dbVideos) => {
+      if (err) {
+        return res.status(500).json({ error: 'Database error' });
+      }
+
+      if (dbVideos.length > 0) {
+        // Return videos from database
+        return res.json(dbVideos);
+      }
+
+      // No videos in database, try to fetch from YouTube
+      // For now, use a sample playlist - in production, you'd store user playlist preferences
+      const samplePlaylistId = 'PLrAXtmRdnEQy5KQZJWJ5q5T7XWJ7pGbQ'; // Sample algebra playlist
+
+      try {
+        const playlistVideos = await youtubeService.getPlaylistVideos(samplePlaylistId);
+
+        // Store videos in database
+        const stmt = db.prepare('INSERT INTO videos (user_id, youtube_id, title, description, playlist_id) VALUES (?, ?, ?, ?, ?)');
+
+        playlistVideos.forEach(video => {
+          stmt.run(req.user.id, video.youtube_id, video.title, video.description, video.playlist_id);
+        });
+
+        stmt.finalize();
+
+        // Return the videos
+        db.all('SELECT * FROM videos WHERE user_id = ? ORDER BY created_at', [req.user.id], (err, videos) => {
+          if (err) {
+            return res.status(500).json({ error: 'Database error' });
+          }
+          res.json(videos);
+        });
+
+      } catch (youtubeError) {
+        console.error('YouTube API error:', youtubeError);
+        // Return sample videos as fallback
+        const sampleVideos = [
+          {
+            id: 1,
+            title: "Sample Video 1",
+            youtube_id: "dQw4w9WgXcQ",
+            description: "Sample video description"
+          }
+        ];
+        res.json(sampleVideos);
+      }
+    });
+
+  } catch (error) {
+    console.error('Error in videos endpoint:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
 });
 
 // Get notes for a video
