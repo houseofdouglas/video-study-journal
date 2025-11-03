@@ -38,6 +38,7 @@ db.serialize(() => {
     name TEXT,
     access_token TEXT,
     refresh_token TEXT,
+    playlist_id TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )`);
 
@@ -143,11 +144,11 @@ app.get('/api/videos', async (req, res) => {
       }
 
       // No videos in database, try to fetch from YouTube
-      // For now, use a sample playlist - in production, you'd store user playlist preferences
-      const samplePlaylistId = 'PLrAXtmRdnEQy5KQZJWJ5q5T7XWJ7pGbQ'; // Sample algebra playlist
+      // Get user's configured playlist or use default
+      const userPlaylistId = req.user.playlist_id || 'PLrAXtmRdnEQy5KQZJWJ5q5T7XWJ7pGbQ'; // Default algebra playlist
 
       try {
-        const playlistVideos = await youtubeService.getPlaylistVideos(samplePlaylistId);
+        const playlistVideos = await youtubeService.getPlaylistVideos(userPlaylistId);
 
         // Store videos in database
         const stmt = db.prepare('INSERT INTO videos (user_id, youtube_id, title, description, playlist_id) VALUES (?, ?, ?, ?, ?)');
@@ -230,6 +231,48 @@ app.get('/api/user', (req, res) => {
     return res.status(401).json({ error: 'Unauthorized' });
   }
   res.json(req.user);
+});
+
+// Get user settings
+app.get('/api/settings', (req, res) => {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  db.get('SELECT playlist_id FROM users WHERE id = ?', [req.user.id], (err, row) => {
+    if (err) {
+      return res.status(500).json({ error: 'Database error' });
+    }
+    res.json({ playlist_id: row ? row.playlist_id : null });
+  });
+});
+
+// Update user settings
+app.post('/api/settings', (req, res) => {
+  if (!req.user) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  const { playlist_id } = req.body;
+
+  if (!playlist_id) {
+    return res.status(400).json({ error: 'Playlist ID is required' });
+  }
+
+  db.run('UPDATE users SET playlist_id = ? WHERE id = ?', [playlist_id, req.user.id], function(err) {
+    if (err) {
+      return res.status(500).json({ error: 'Database error' });
+    }
+
+    // Clear existing videos for this user so they can be refetched with new playlist
+    db.run('DELETE FROM videos WHERE user_id = ?', [req.user.id], (err) => {
+      if (err) {
+        console.error('Error clearing videos:', err);
+      }
+    });
+
+    res.json({ success: true, playlist_id });
+  });
 });
 
 app.listen(PORT, () => {

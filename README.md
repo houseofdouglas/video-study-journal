@@ -6,8 +6,9 @@ A web application for video journaling with social login, SQLite database storag
 
 - Social login with Google
 - SQLite database for persistent storage
-- YouTube playlist integration
+- YouTube playlist integration (configurable per user)
 - Video note-taking and organization
+- User settings for playlist configuration
 - Responsive design
 
 ## Prerequisites
@@ -73,6 +74,18 @@ npm run dev
 ### 5. Access the Application
 
 Open your browser and go to `http://localhost:3000`
+
+### 6. Configure Your YouTube Playlist
+
+After logging in:
+1. Click the "⚙️ Settings" button in the header
+2. Enter your YouTube playlist ID in the settings modal
+3. Click "Save & Reload" to load videos from your playlist
+
+**Finding your playlist ID:**
+- Go to your YouTube playlist
+- Copy the playlist ID from the URL: `youtube.com/playlist?list=PLAYLIST_ID`
+- Example: `PLrAXtmRdnEQy5KQZJWJ5q5T7XWJ7pGbQ`
 
 ## Raspberry Pi Deployment
 
