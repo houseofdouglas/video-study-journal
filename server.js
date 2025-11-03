@@ -131,8 +131,13 @@ app.get('/auth/google/callback',
 
 
 app.get('/logout', (req, res) => {
-  req.logout();
-  res.redirect('/');
+  req.logout((err) => {
+    if (err) {
+      console.error('Logout error:', err);
+      return res.status(500).send('Logout failed');
+    }
+    res.redirect('/');
+  });
 });
 
 // API Routes
