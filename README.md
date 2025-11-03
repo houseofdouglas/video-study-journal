@@ -101,6 +101,10 @@ After logging in, you can manage multiple YouTube playlists:
 - Copy the playlist ID from the URL: `youtube.com/playlist?list=PLAYLIST_ID`
 - Example: `PLrAXtmRdnEQy5KQZJWJ5q5T7XWJ7pGbQ`
 
+**Special Playlists:**
+- **Watch Later**: Use `WL` as the playlist ID to access your YouTube Watch Later list
+- Note: Private playlists like Watch Later require you to be logged in with Google
+
 ## Raspberry Pi Deployment
 
 ### 1. Install Node.js on Raspberry Pi

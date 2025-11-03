@@ -172,7 +172,18 @@ app.get('/api/videos', async (req, res) => {
 
         // No videos in database, try to fetch from YouTube
         try {
-          const playlistVideos = await youtubeService.getPlaylistVideos(activePlaylist.youtube_playlist_id);
+          const accessToken = req.user.access_token;
+          let playlistIdToFetch = activePlaylist.youtube_playlist_id;
+
+          // Special handling for Watch Later playlist
+          if (activePlaylist.youtube_playlist_id === 'WL') {
+            if (!accessToken) {
+              throw new Error('Watch Later playlist requires authentication');
+            }
+            playlistIdToFetch = await youtubeService.getWatchLaterPlaylistId(accessToken);
+          }
+
+          const playlistVideos = await youtubeService.getPlaylistVideos(playlistIdToFetch, accessToken);
 
           // Store videos in database
           const stmt = db.prepare('INSERT INTO videos (user_id, playlist_id, youtube_id, title, description) VALUES (?, ?, ?, ?, ?)');

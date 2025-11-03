@@ -9,10 +9,22 @@ class YouTubeService {
     });
   }
 
-  // Get videos from a playlist
-  async getPlaylistVideos(playlistId) {
+  // Get videos from a playlist (supports both public and private playlists)
+  async getPlaylistVideos(playlistId, accessToken = null) {
     try {
-      const response = await this.youtube.playlistItems.list({
+      let youtubeClient = this.youtube;
+
+      // If access token is provided, use OAuth (for private playlists like Watch Later)
+      if (accessToken) {
+        const oauth2Client = new google.auth.OAuth2();
+        oauth2Client.setCredentials({ access_token: accessToken });
+        youtubeClient = google.youtube({
+          version: 'v3',
+          auth: oauth2Client
+        });
+      }
+
+      const response = await youtubeClient.playlistItems.list({
         part: 'snippet',
         playlistId: playlistId,
         maxResults: 50
@@ -50,6 +62,35 @@ class YouTubeService {
       return response.data.items;
     } catch (error) {
       console.error('Error fetching user playlists:', error);
+      throw error;
+    }
+  }
+
+  // Get user's Watch Later playlist ID (requires OAuth token)
+  async getWatchLaterPlaylistId(accessToken) {
+    try {
+      const oauth2Client = new google.auth.OAuth2();
+      oauth2Client.setCredentials({ access_token: accessToken });
+
+      const youtube = google.youtube({
+        version: 'v3',
+        auth: oauth2Client
+      });
+
+      // Get the user's channel info to find the Watch Later playlist
+      const channelResponse = await youtube.channels.list({
+        part: 'contentDetails',
+        mine: true
+      });
+
+      if (channelResponse.data.items && channelResponse.data.items.length > 0) {
+        const watchLaterPlaylistId = channelResponse.data.items[0].contentDetails.relatedPlaylists.watchLater;
+        return watchLaterPlaylistId;
+      }
+
+      throw new Error('Could not find Watch Later playlist');
+    } catch (error) {
+      console.error('Error getting Watch Later playlist ID:', error);
       throw error;
     }
   }
