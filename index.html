@@ -206,6 +206,9 @@
     <!-- List of videos on the left -->
     <nav class="video-list">
         <h2>Chapters</h2>
+        <select id="playlistSelect" style="width: 100%; margin-bottom: 1rem; padding: 0.5rem; border: 1px solid var(--border-colour); border-radius: 4px;">
+            <option value="">Loading playlists...</option>
+        </select>
         <ul id="chapterList">
             <!-- Video items are injected by JavaScript -->
         </ul>
@@ -234,71 +237,11 @@
 </div>
 
 <script>
-    // Define our curated list of videos.  Each item includes a title,
-    // YouTube video ID and a brief description.  Feel free to replace
-    // these values with your own favourites.
-    const videos = [
-        {
-            title: "Chapter 1: Introduction to Algebra",
-            id: "dQw4w9WgXcQ",
-            description: "An introduction to the basics of algebra, covering variables, expressions and simple equations."
-        },
-        {
-            title: "Chapter 2: Linear Equations",
-            id: "yN2YANGbwHE",
-            description: "Learn how to solve and graph linear equations in one and two variables."
-        },
-        {
-            title: "Chapter 3: Quadratic Functions",
-            id: "UMnTdrwf2FA",
-            description: "Explore the properties of quadratic functions and how to solve quadratic equations."
-        },
-        {
-            title: "Chapter 4: Polynomials",
-            id: "N5yZMWapQXg",
-            description: "Dive into polynomial arithmetic, factoring techniques and applications."
-        },
-        {
-            title: "Chapter 5: Rational Expressions",
-            id: "Q3Oga_Rg6_k",
-            description: "Simplify and operate on rational expressions and understand their domains."
-        },
-        {
-            title: "Chapter 6: Radical Equations",
-            id: "q_mxuK9Ht0A",
-            description: "Work with square roots, cube roots and higher order radicals in equations."
-        },
-        {
-            title: "Chapter 7: Exponential & Logarithmic Functions",
-            id: "5u712he1jBc",
-            description: "Understand exponential growth, decay and the inverse relationship of logarithms."
-        },
-        {
-            title: "Chapter 8: Systems of Equations",
-            id: "Vvy_A–xT5M",
-            description: "Solve systems of linear and nonlinear equations using graphing and algebraic methods."
-        },
-        {
-            title: "Chapter 9: Sequences & Series",
-            id: "0-DawnLPqGU",
-            description: "Explore arithmetic and geometric sequences, summation notation and series."
-        },
-        {
-            title: "Chapter 10: Matrices & Determinants",
-            id: "xPFarvx47S4",
-            description: "Learn the basics of matrix operations, inverses and determinants."
-        }
-    ];
-
-    // This object will hold notes keyed by video ID.  Each entry is an array
-    // of { date: Date, text: String } objects.  Using an object makes
-    // it easy to keep notes separate for each video.
-    const videoNotes = {};
+    let videos = [];
+    let playlists = [];
     let currentVideoIndex = 0;
 
-    // Helper to format dates in a friendly way using the user's locale and
-    // the America/Denver timezone (as specified in the task).  This ensures
-    // that notes show the date and time relative to the user.
+    // Helper to format dates
     function formatDate(date) {
         return new Intl.DateTimeFormat('en-US', {
             year: 'numeric',
@@ -308,12 +251,87 @@
             minute: 'numeric',
             hour12: true,
             timeZone: 'America/Denver'
-        }).format(date);
+        }).format(new Date(date));
     }
 
-    // Populate the list of chapters in the navigation column.
+    // Check if user is authenticated
+    async function checkAuth() {
+        try {
+            const response = await fetch('/api/user');
+            if (response.ok) {
+                return true;
+            } else {
+                window.location.href = '/auth/google';
+                return false;
+            }
+        } catch (error) {
+            window.location.href = '/auth/google';
+            return false;
+        }
+    }
+
+    // Fetch playlists
+    async function fetchPlaylists() {
+        try {
+            const response = await fetch('/api/playlists');
+            if (response.ok) {
+                playlists = await response.json();
+                populatePlaylistSelect();
+            }
+        } catch (error) {
+            console.error('Error fetching playlists:', error);
+        }
+    }
+
+    // Populate playlist dropdown
+    function populatePlaylistSelect() {
+        const select = document.getElementById('playlistSelect');
+        select.innerHTML = '';
+        playlists.forEach(playlist => {
+            const option = document.createElement('option');
+            option.value = playlist.id;
+            option.textContent = playlist.name;
+            if (playlist.is_default) {
+                option.selected = true;
+            }
+            select.appendChild(option);
+        });
+    }
+
+    // Activate playlist
+    async function activatePlaylist(playlistId) {
+        try {
+            const response = await fetch(`/api/playlists/${playlistId}/activate`, {
+                method: 'POST'
+            });
+            if (response.ok) {
+                await fetchVideos();
+            }
+        } catch (error) {
+            console.error('Error activating playlist:', error);
+        }
+    }
+
+    // Fetch videos
+    async function fetchVideos() {
+        try {
+            const response = await fetch('/api/videos');
+            if (response.ok) {
+                videos = await response.json();
+                populateChapterList();
+                if (videos.length > 0) {
+                    loadVideo(0);
+                }
+            }
+        } catch (error) {
+            console.error('Error fetching videos:', error);
+        }
+    }
+
+    // Populate chapter list
     function populateChapterList() {
         const list = document.getElementById('chapterList');
+        list.innerHTML = '';
         videos.forEach((video, index) => {
             const li = document.createElement('li');
             li.textContent = video.title;
@@ -325,68 +343,98 @@
         });
     }
 
-    // Load a video into the player.  Updates the iframe source, title and
-    // description, and highlights the active item in the navigation.
+    // Load video
     function loadVideo(index) {
         currentVideoIndex = index;
         const video = videos[index];
         const frame = document.getElementById('videoFrame');
-        // Only update src if it has actually changed to avoid flicker.
-        const newSrc = `https://www.youtube.com/embed/${video.id}?rel=0`;
+        const newSrc = `https://www.youtube.com/embed/${video.youtube_id}?rel=0`;
         if (frame.src !== newSrc) {
             frame.src = newSrc;
         }
         document.getElementById('videoTitle').textContent = video.title;
-        document.getElementById('videoDescription').textContent = video.description;
-        // Highlight the active list item
+        document.getElementById('videoDescription').textContent = video.description || '';
+        // Highlight active item
         const listItems = document.querySelectorAll('.video-list li');
         listItems.forEach((li, i) => {
             li.classList.toggle('active', i === index);
         });
-        // Render notes for this video
+        // Render notes
         renderNotes();
     }
 
-    // Save the current note entered by the user and refresh the notes list.
-    function saveNote() {
-        const textarea = document.getElementById('noteInput');
-        const text = textarea.value.trim();
-        if (!text) return;
+    // Fetch notes for current video
+    async function fetchNotes() {
+        if (videos.length === 0) return;
         const videoId = videos[currentVideoIndex].id;
-        if (!videoNotes[videoId]) {
-            videoNotes[videoId] = [];
+        try {
+            const response = await fetch(`/api/notes/${videoId}`);
+            if (response.ok) {
+                const notes = await response.json();
+                renderNotes(notes);
+            }
+        } catch (error) {
+            console.error('Error fetching notes:', error);
         }
-        videoNotes[videoId].unshift({ date: new Date(), text });
-        textarea.value = '';
-        renderNotes();
     }
 
-    // Render all notes associated with the current video.
-    function renderNotes() {
+    // Render notes
+    function renderNotes(notes = null) {
         const container = document.getElementById('entriesContainer');
         container.innerHTML = '';
-        const videoId = videos[currentVideoIndex].id;
-        const notes = videoNotes[videoId] || [];
+        if (!notes) {
+            fetchNotes();
+            return;
+        }
         notes.forEach(note => {
             const entry = document.createElement('div');
             entry.className = 'entry';
             const dateDiv = document.createElement('div');
             dateDiv.className = 'entry-date';
-            dateDiv.textContent = formatDate(note.date);
+            dateDiv.textContent = formatDate(note.created_at);
             const textDiv = document.createElement('div');
             textDiv.className = 'entry-text';
-            textDiv.textContent = note.text;
+            textDiv.textContent = note.content;
             entry.appendChild(dateDiv);
             entry.appendChild(textDiv);
             container.appendChild(entry);
         });
     }
 
-    // Register event listeners for note saving
-    document.addEventListener('DOMContentLoaded', () => {
-        populateChapterList();
-        loadVideo(currentVideoIndex);
-        document.getElementById('saveNote').addEventListener('click', saveNote);
+    // Save note
+    async function saveNote() {
+        const textarea = document.getElementById('noteInput');
+        const text = textarea.value.trim();
+        if (!text || videos.length === 0) return;
+        const videoId = videos[currentVideoIndex].id;
+        try {
+            const response = await fetch('/api/notes', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ videoId, content: text })
+            });
+            if (response.ok) {
+                textarea.value = '';
+                renderNotes();
+            }
+        } catch (error) {
+            console.error('Error saving note:', error);
+        }
+    }
+
+    // Event listeners
+    document.addEventListener('DOMContentLoaded', async () => {
+        const isAuthenticated = await checkAuth();
+        if (isAuthenticated) {
+            await fetchPlaylists();
+            await fetchVideos();
+            document.getElementById('playlistSelect').addEventListener('change', (e) => {
+                activatePlaylist(e.target.value);
+            });
+            document.getElementById('saveNote').addEventListener('click', saveNote);
+        }
     });
 </script>
 </body>

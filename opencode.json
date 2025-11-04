@@ -1,5 +1,17 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "playwright": {
+      "type": "local",
+      "command": [
+        "npx", 
+        "@playwright/mcp@latest",
+        "--isolated",
+        "--storage-state=./google-auth/state.json"
+      ],
+      "enabled": true
+    }
+  },  
   "provider": {
     "ollama-studio": {
       "npm": "@ai-sdk/openai-compatible",

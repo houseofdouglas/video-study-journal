@@ -120,7 +120,7 @@ app.get('/', (req, res) => {
 });
 
 // Authentication routes
-app.get('/auth/google', passport.authenticate('google', { scope: ['profile', 'email'] }));
+  app.get('/auth/google', passport.authenticate('google', { scope: ['profile', 'email', 'https://www.googleapis.com/auth/youtube.readonly'] }));
 
 app.get('/auth/google/callback', 
   passport.authenticate('google', { failureRedirect: '/' }),
@@ -175,58 +175,63 @@ app.get('/api/videos', async (req, res) => {
           const accessToken = req.user.access_token;
           let playlistIdToFetch = activePlaylist.youtube_playlist_id;
 
-          // Special handling for Watch Later playlist
-          if (activePlaylist.youtube_playlist_id === 'WL') {
-            if (!accessToken) {
-              throw new Error('Watch Later playlist requires authentication');
-            }
-            playlistIdToFetch = await youtubeService.getWatchLaterPlaylistId(accessToken);
-          }
+           // Special handling for Watch Later playlist
+           if (activePlaylist.youtube_playlist_id === 'WL') {
+             if (!accessToken) {
+               throw new Error('Watch Later playlist requires authentication');
+             }
+             playlistIdToFetch = await youtubeService.getWatchLaterPlaylistId(accessToken);
+             if (!playlistIdToFetch) {
+               throw new Error('Watch Later playlist ID not found');
+             }
+           }
 
           const playlistVideos = await youtubeService.getPlaylistVideos(playlistIdToFetch, accessToken);
 
-          // Store videos in database
-          const stmt = db.prepare('INSERT INTO videos (user_id, playlist_id, youtube_id, title, description) VALUES (?, ?, ?, ?, ?)');
+           // Store videos in database
+           const stmt = db.prepare('INSERT INTO videos (user_id, playlist_id, youtube_id, title, description) VALUES (?, ?, ?, ?, ?)');
 
-          playlistVideos.forEach(video => {
-            stmt.run(req.user.id, activePlaylist.id, video.youtube_id, video.title, video.description);
-          });
+           playlistVideos.forEach(video => {
+             stmt.run(req.user.id, activePlaylist.id, video.youtube_id, video.title, video.description);
+           });
 
-          stmt.finalize();
+           stmt.finalize();
 
-          // Return the videos
-          db.all('SELECT * FROM videos WHERE playlist_id = ? ORDER BY created_at', [activePlaylist.id], (err, videos) => {
-            if (err) {
-              return res.status(500).json({ error: 'Database error' });
-            }
-            res.json(videos);
-          });
+           console.log(`Returning ${playlistVideos.length} real videos from YouTube API for playlist ${activePlaylist.name}`);
+           // Return the videos
+           db.all('SELECT * FROM videos WHERE playlist_id = ? ORDER BY created_at', [activePlaylist.id], (err, videos) => {
+             if (err) {
+               return res.status(500).json({ error: 'Database error' });
+             }
+             res.json(videos);
+           });
 
-        } catch (youtubeError) {
-          console.error('YouTube API error:', youtubeError.message);
-          // Return sample videos as fallback
-          const sampleVideos = [
-            {
-              id: 1,
-              title: "Aura Lee - Easy Piano Tutorial",
-              youtube_id: "dQw4w9WgXcQ",
-              description: "A beautiful piano tutorial for beginners"
-            },
-            {
-              id: 2,
-              title: "Ode to Joy - Easy Piano Tutorial",
-              youtube_id: "yN2YANGbwHE",
-              description: "Learn Beethoven's famous melody on piano"
-            },
-            {
-              id: 3,
-              title: "Greensleeves - Easy Piano Tutorial",
-              youtube_id: "UMnTdrwf2FA",
-              description: "Classic English folk song arranged for piano"
-            }
-          ];
-          res.json(sampleVideos);
-        }
+         } catch (youtubeError) {
+           console.error('YouTube API error:', youtubeError.message);
+           // Return sample videos as fallback
+           console.log('Returning sample videos due to YouTube API error');
+           const sampleVideos = [
+             {
+               id: 1,
+               title: "Aura Lee - Easy Piano Tutorial",
+               youtube_id: "dQw4w9WgXcQ",
+               description: "A beautiful piano tutorial for beginners"
+             },
+             {
+               id: 2,
+               title: "Ode to Joy - Easy Piano Tutorial",
+               youtube_id: "yN2YANGbwHE",
+               description: "Learn Beethoven's famous melody on piano"
+             },
+             {
+               id: 3,
+               title: "Greensleeves - Easy Piano Tutorial",
+               youtube_id: "UMnTdrwf2FA",
+               description: "Classic English folk song arranged for piano"
+             }
+           ];
+           res.json(sampleVideos);
+         }
       });
     });
 
